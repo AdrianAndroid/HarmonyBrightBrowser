@@ -10,13 +10,14 @@ import { parseWebAddress } from '../common/WebAddress';
 
 const BLANK_PAGE = 'about:blank';
 const NOTICE_KEY = 'oled_notice_acknowledged';
-const PANEL_IDLE_MS = 8000;
+const NAVIGATION_IDLE_MS = 8000;
 const SCAN_CANCELLED = 1000500002;
 
 @Entry
 @Component
 struct Index {
-  @State private panelOpen: boolean = false;
+  @State private navigationOpen: boolean = false;
+  @State private menuOpen: boolean = false;
   @State private keepAwake: boolean = true;
   @State private fullscreen: boolean = true;
   @State private addressInput: string = '';
@@ -29,7 +30,8 @@ struct Index {
   private activeWindow?: window.Window;
   private webReady: boolean = false;
   private scanning: boolean = false;
-  private panelTimer: number = -1;
+  private editingAddress: boolean = false;
+  private navigationTimer: number = -1;
 
   aboutToAppear(): void {
     const storage = this.getUIContext().getSharedLocalStorage();
@@ -40,11 +42,11 @@ struct Index {
   }
 
   aboutToDisappear(): void {
-    this.stopPanelTimer();
+    this.stopNavigationTimer();
   }
 
   onPageHide(): void {
-    this.hidePanel();
+    this.hideNavigation();
   }
 
   onBackPress(): boolean {
@@ -108,41 +110,49 @@ struct Index {
     }
   }
 
-  private showPanel(): void {
-    if (this.panelOpen || this.scanning) {
+  private showNavigation(): void {
+    if (this.navigationOpen || this.scanning) {
       return;
     }
-    const address = this.webReady ? this.webController.getUrl() : BLANK_PAGE;
-    this.addressInput = address === BLANK_PAGE ? '' : address;
+    this.syncAddress();
     this.updateNavigation();
     this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
-      this.panelOpen = true;
+      this.navigationOpen = true;
     });
-    this.resetPanelTimer();
+    this.resetNavigationTimer();
   }
 
-  private hidePanel(): void {
-    this.stopPanelTimer();
-    if (!this.panelOpen) {
+  private hideNavigation(): void {
+    this.stopNavigationTimer();
+    if (!this.navigationOpen) {
       return;
     }
     this.getUIContext().getFocusController().clearFocus();
     this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseIn }, () => {
-      this.panelOpen = false;
+      this.navigationOpen = false;
+      this.menuOpen = false;
+      this.editingAddress = false;
     });
   }
 
-  private stopPanelTimer(): void {
-    if (this.panelTimer !== -1) {
-      clearTimeout(this.panelTimer);
-      this.panelTimer = -1;
+  private stopNavigationTimer(): void {
+    if (this.navigationTimer !== -1) {
+      clearTimeout(this.navigationTimer);
+      this.navigationTimer = -1;
     }
   }
 
-  private resetPanelTimer(): void {
-    this.stopPanelTimer();
-    if (this.panelOpen) {
-      this.panelTimer = setTimeout(() => this.hidePanel(), PANEL_IDLE_MS);
+  private resetNavigationTimer(): void {
+    this.stopNavigationTimer();
+    if (this.navigationOpen) {
+      this.navigationTimer = setTimeout(() => this.hideNavigation(), NAVIGATION_IDLE_MS);
+    }
+  }
+
+  private syncAddress(): void {
+    if (!this.editingAddress && this.webReady) {
+      const address = this.webController.getUrl();
+      this.addressInput = address === BLANK_PAGE ? '' : address;
     }
   }
 
@@ -162,7 +172,7 @@ struct Index {
     }
     try {
       this.webController.loadUrl(address);
-      this.hidePanel();
+      this.hideNavigation();
     } catch (_) {
       this.notify('网页加载失败，请检查网址或网络连接');
     }
@@ -187,7 +197,7 @@ struct Index {
       return;
     }
     this.scanning = true;
-    this.hidePanel();
+    this.hideNavigation();
     try {
       // 仅在用户点击扫码时动态申请相机权限。系统扫码页负责相机的开启和释放。
       const access = await abilityAccessCtrl.createAtManager()
@@ -255,44 +265,82 @@ struct Index {
   }
 
   @Builder
-  private controlPanel() {
+  private menuButton() {
+    Button('☰', { type: ButtonType.Circle })
+      .width(44)
+      .height(44)
+      .fontSize(22)
+      .fontColor(Color.White)
+      .backgroundColor('#A6243842')
+      .accessibilityText(this.navigationOpen ? '浏览菜单' : '展开导航栏')
+      .onClick(() => {
+        if (!this.navigationOpen) {
+          this.showNavigation();
+          return;
+        }
+        this.getUIContext().getFocusController().clearFocus();
+        this.getUIContext().animateTo({ duration: 150 }, () => {
+          this.menuOpen = !this.menuOpen;
+        });
+        this.resetNavigationTimer();
+      })
+  }
+
+  @Builder
+  private navigationBar() {
+    Row({ space: 8 }) {
+      this.menuButton()
+      Row() {
+        TextInput({ text: this.addressInput, placeholder: '输入网址' })
+          .layoutWeight(1)
+          .height(44)
+          .type(InputType.URL)
+          .enterKeyType(EnterKeyType.Go)
+          .backgroundColor(Color.Transparent)
+          .fontColor('#182B34')
+          .placeholderColor('#53636B')
+          .onEditChange((editing: boolean) => {
+            this.editingAddress = editing;
+            if (editing) {
+              this.menuOpen = false;
+              this.resetNavigationTimer();
+            }
+          })
+          .onChange((value: string) => {
+            this.addressInput = value;
+            this.resetNavigationTimer();
+          })
+          .onSubmit(() => {
+            this.resetNavigationTimer();
+            this.openAddress();
+          })
+        Button('跳转', { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .height(44)
+          .fontColor('#174A42')
+          .onClick(() => this.openAddress())
+      }
+      .layoutWeight(1)
+      .height(44)
+      .backgroundColor(Color.White)
+      .borderRadius(22)
+      .border({ width: 1, color: '#D4E0E1' })
+
+      Button('扫码')
+        .height(44)
+        .backgroundColor('#116255')
+        .onClick(() => this.scan())
+    }
+    .width('100%')
+    .padding({ top: 12, right: 12, bottom: 8, left: 12 })
+    .backgroundColor('#F1F6F5')
+    .transition(TransitionEffect.move(TransitionEdge.TOP))
+    .onTouch(() => this.resetNavigationTimer())
+  }
+
+  @Builder
+  private browserMenu() {
     Scroll() {
       Column({ space: 12 }) {
-        Row({ space: 8 }) {
-          Button('扫码')
-            .layoutWeight(1)
-            .height(44)
-            .backgroundColor('#116255')
-            .onClick(() => this.scan())
-          Button('关闭面板', { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .height(44)
-            .fontColor('#243842')
-            .onClick(() => this.hidePanel())
-        }.width('100%')
-
-        Row({ space: 8 }) {
-          TextInput({ text: this.addressInput, placeholder: '输入网址' })
-            .layoutWeight(1)
-            .height(44)
-            .type(InputType.URL)
-            .enterKeyType(EnterKeyType.Go)
-            .backgroundColor('#FFFFFF')
-            .fontColor('#182B34')
-            .placeholderColor('#53636B')
-            .onChange((value: string) => {
-              this.addressInput = value;
-              this.resetPanelTimer();
-            })
-            .onSubmit(() => {
-              this.resetPanelTimer();
-              this.openAddress();
-            })
-          Button('跳转', { buttonStyle: ButtonStyleMode.NORMAL })
-            .height(44)
-            .fontColor('#174A42')
-            .onClick(() => this.openAddress())
-        }.width('100%')
-
         Row({ space: 8 }) {
           Button('后退', { buttonStyle: ButtonStyleMode.NORMAL })
             .layoutWeight(1)
@@ -328,74 +376,85 @@ struct Index {
           .height(44)
           .enabled(!this.changingFullscreen)
           .onClick(() => this.changeFullscreen())
+
+        Button('收起导航栏', { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .width('100%')
+          .height(44)
+          .fontColor('#243842')
+          .onClick(() => this.hideNavigation())
       }
       .padding(16)
       .width('100%')
     }
-    .width('100%')
-    .constraintSize({ maxWidth: 320, maxHeight: '100%' })
+    .width('85%')
+    .constraintSize({ maxWidth: 320, maxHeight: '70%' })
+    .position({ x: 12, y: 64 })
     .padding(4)
     .backgroundColor('#F1F6F5')
     .borderRadius(20)
     .shadow(ShadowStyle.OUTER_DEFAULT_MD)
-    .transition(TransitionEffect.move(TransitionEdge.END))
-    .onTouch(() => this.resetPanelTimer())
-    .onClick(() => this.resetPanelTimer())
+    .transition(TransitionEffect.OPACITY)
+    .onTouch(() => this.resetNavigationTimer())
+    .onClick(() => this.resetNavigationTimer())
   }
 
   build() {
     Stack({ alignContent: Alignment.End }) {
-      Web({ src: BLANK_PAGE, controller: this.webController })
-        .width('100%')
-        .height('100%')
-        .javaScriptAccess(true)
-        .domStorageAccess(true)
-        .onControllerAttached(() => {
-          this.webReady = true;
-        })
-        .onPageBegin(() => this.updateNavigation())
-        .onPageEnd(() => this.updateNavigation())
-        .onRefreshAccessedHistory(() => this.updateNavigation())
-        .onErrorReceive((event) => {
-          if (event?.request.isMainFrame()) {
-            this.notify('网页加载失败，请检查网址或网络连接');
-          }
-        })
-        .onHttpErrorReceive((event) => {
-          if (event?.request.isMainFrame()) {
-            this.notify('网页加载失败（HTTP ' + event.response.getResponseCode() + '）');
-          }
-        })
+      Column() {
+        if (this.navigationOpen) {
+          this.navigationBar()
+        }
 
-      if (this.panelOpen) {
-        this.controlPanel()
-      } else {
-        // 从右侧应用内的透明区域向左滑出面板，最外侧的系统返回手势由系统接收。
+        Web({ src: BLANK_PAGE, controller: this.webController })
+          .width('100%')
+          .layoutWeight(1)
+          .javaScriptAccess(true)
+          .domStorageAccess(true)
+          .onControllerAttached(() => {
+            this.webReady = true;
+          })
+          .onPageBegin(() => this.updateNavigation())
+          .onPageEnd(() => this.updateNavigation())
+          .onRefreshAccessedHistory(() => {
+            this.updateNavigation();
+            if (this.navigationOpen) {
+              this.syncAddress();
+            }
+          })
+          .onErrorReceive((event) => {
+            if (event?.request.isMainFrame()) {
+              this.notify('网页加载失败，请检查网址或网络连接');
+            }
+          })
+          .onHttpErrorReceive((event) => {
+            if (event?.request.isMainFrame()) {
+              this.notify('网页加载失败（HTTP ' + event.response.getResponseCode() + '）');
+            }
+          })
+      }
+      .width('100%')
+      .height('100%')
+
+      if (this.menuOpen) {
+        this.browserMenu()
+      }
+
+      if (!this.navigationOpen) {
+        // 从右侧应用内的透明区域向左滑出导航栏，最外侧的系统返回手势由系统接收。
         Row()
           .width(36)
           .height('100%')
           .hitTestBehavior(HitTestMode.Transparent)
           .gesture(
             PanGesture({ direction: PanDirection.Left, distance: 28 })
-              .onActionEnd(() => this.showPanel())
+              .onActionEnd(() => this.showNavigation())
           )
-      }
 
-      Button('☰', { type: ButtonType.Circle })
-        .width(44)
-        .height(44)
-        .fontSize(22)
-        .fontColor(Color.White)
-        .backgroundColor('#A6243842')
+        Row() {
+          this.menuButton()
+        }
         .position({ x: 12, y: 12 })
-        .accessibilityText(this.panelOpen ? '关闭浏览控制面板' : '打开浏览控制面板')
-        .onClick(() => {
-          if (this.panelOpen) {
-            this.hidePanel();
-          } else {
-            this.showPanel();
-          }
-        })
+      }
     }
     .width('100%')
     .height('100%')
