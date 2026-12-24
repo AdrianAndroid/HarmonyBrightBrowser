@@ -1,0 +1,13 @@
+.DS_Store
+.idea/
+.hvigor/
+.ohpm/
+oh_modules/
+build/
+local.properties
+*.iml
+*.cer
+*.p7b
+*.p12
+*.jks
+*.keystore
