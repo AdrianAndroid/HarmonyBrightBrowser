@@ -380,6 +380,22 @@ struct Index {
               .onActionEnd(() => this.showPanel())
           )
       }
+
+      Button('☰', { type: ButtonType.Circle })
+        .width(44)
+        .height(44)
+        .fontSize(22)
+        .fontColor(Color.White)
+        .backgroundColor('#A6243842')
+        .position({ x: 12, y: 12 })
+        .accessibilityText(this.panelOpen ? '关闭浏览控制面板' : '打开浏览控制面板')
+        .onClick(() => {
+          if (this.panelOpen) {
+            this.hidePanel();
+          } else {
+            this.showPanel();
+          }
+        })
     }
     .width('100%')
     .height('100%')
