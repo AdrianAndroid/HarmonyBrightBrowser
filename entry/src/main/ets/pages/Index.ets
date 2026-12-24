@@ -12,6 +12,8 @@ const BLANK_PAGE = 'about:blank';
 const NOTICE_KEY = 'oled_notice_acknowledged';
 const NAVIGATION_IDLE_MS = 8000;
 const SCAN_CANCELLED = 1000500002;
+const CONTROL_MARGIN = 12;
+const NAVIGATION_BAR_HEIGHT = 64;
 
 @Entry
 @Component
@@ -25,8 +27,13 @@ struct Index {
   @State private canGoForward: boolean = false;
   @State private changingFullscreen: boolean = false;
   @State private changingKeepAwake: boolean = false;
+  @State private changingOrientation: boolean = false;
+  @State private safeTop: number = 0;
+  @State private safeLeft: number = 0;
+  @State private safeRight: number = 0;
 
   private readonly webController: webview.WebviewController = new webview.WebviewController();
+  private readonly onAvoidAreaChange = (): void => this.updateSafeInsets();
   private activeWindow?: window.Window;
   private webReady: boolean = false;
   private scanning: boolean = false;
@@ -38,11 +45,26 @@ struct Index {
     this.activeWindow = storage?.get<window.Window>(BROWSER_WINDOW);
     this.fullscreen = storage?.get<boolean>(START_FULLSCREEN) ?? false;
     this.keepAwake = storage?.get<boolean>(START_KEEP_AWAKE) ?? false;
+    try {
+      this.activeWindow?.on('avoidAreaChange', this.onAvoidAreaChange);
+    } catch (_) {
+      hilog.warn(0x0000, 'HarmonyBrightBrowser', '监听窗口避让区失败');
+    }
+    this.updateSafeInsets();
     this.showOledNotice();
   }
 
   aboutToDisappear(): void {
     this.stopNavigationTimer();
+    try {
+      this.activeWindow?.off('avoidAreaChange', this.onAvoidAreaChange);
+    } catch (_) {
+      hilog.warn(0x0000, 'HarmonyBrightBrowser', '取消监听窗口避让区失败');
+    }
+  }
+
+  onPageShow(): void {
+    this.updateSafeInsets();
   }
 
   onPageHide(): void {
@@ -261,6 +283,51 @@ struct Index {
       this.notify('未能切换全屏，请重试');
     } finally {
       this.changingFullscreen = false;
+      this.updateSafeInsets();
+    }
+  }
+
+  private updateSafeInsets(): void {
+    const mainWindow = this.activeWindow;
+    if (!mainWindow) {
+      return;
+    }
+    try {
+      // 非沉浸式布局由系统避让。沉浸式布局只给浏览器控件补上安全边距。
+      if (!mainWindow.getWindowProperties().isLayoutFullScreen) {
+        this.safeTop = 0;
+        this.safeLeft = 0;
+        this.safeRight = 0;
+        return;
+      }
+      const system = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+      const cutout = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
+      const uiContext = this.getUIContext();
+      this.safeTop = uiContext.px2vp(Math.max(system.topRect.height, cutout.topRect.height));
+      this.safeLeft = uiContext.px2vp(Math.max(system.leftRect.width, cutout.leftRect.width));
+      this.safeRight = uiContext.px2vp(Math.max(system.rightRect.width, cutout.rightRect.width));
+    } catch (_) {
+      hilog.warn(0x0000, 'HarmonyBrightBrowser', '读取窗口避让区失败');
+    }
+  }
+
+  private async rotateScreen(): Promise<void> {
+    const mainWindow = this.activeWindow;
+    if (!mainWindow || this.changingOrientation) {
+      return;
+    }
+    this.changingOrientation = true;
+    try {
+      // 按当前窗口的实际方向切换横竖屏，旋转后由避让区回调更新控件位置。
+      const rect = mainWindow.getWindowProperties().windowRect;
+      const orientation = rect.width > rect.height ? window.Orientation.PORTRAIT : window.Orientation.LANDSCAPE;
+      await mainWindow.setPreferredOrientation(orientation);
+    } catch (_) {
+      this.notify('未能旋转屏幕，请重试');
+    } finally {
+      this.changingOrientation = false;
+      this.updateSafeInsets();
+      this.resetNavigationTimer();
     }
   }
 
@@ -331,7 +398,12 @@ struct Index {
         .onClick(() => this.scan())
     }
     .width('100%')
-    .padding({ top: 12, right: 12, bottom: 8, left: 12 })
+    .padding({
+      top: this.safeTop + CONTROL_MARGIN,
+      right: this.safeRight + CONTROL_MARGIN,
+      bottom: 8,
+      left: this.safeLeft + CONTROL_MARGIN
+    })
     .backgroundColor('#F1F6F5')
     .transition(TransitionEffect.move(TransitionEdge.TOP))
     .onTouch(() => this.resetNavigationTimer())
@@ -371,11 +443,18 @@ struct Index {
             .onChange((enabled: boolean) => this.changeKeepAwake(enabled))
         }.width('100%').height(44)
 
-        Button(this.fullscreen ? '退出全屏' : '恢复全屏', { buttonStyle: ButtonStyleMode.NORMAL })
-          .width('100%')
-          .height(44)
-          .enabled(!this.changingFullscreen)
-          .onClick(() => this.changeFullscreen())
+        Row({ space: 8 }) {
+          Button('旋转屏幕', { buttonStyle: ButtonStyleMode.NORMAL })
+            .layoutWeight(1)
+            .height(44)
+            .enabled(!this.changingOrientation)
+            .onClick(() => this.rotateScreen())
+          Button(this.fullscreen ? '退出全屏' : '恢复全屏', { buttonStyle: ButtonStyleMode.NORMAL })
+            .layoutWeight(1)
+            .height(44)
+            .enabled(!this.changingFullscreen)
+            .onClick(() => this.changeFullscreen())
+        }.width('100%')
 
         Button('收起导航栏', { buttonStyle: ButtonStyleMode.TEXTUAL })
           .width('100%')
@@ -388,7 +467,7 @@ struct Index {
     }
     .width('85%')
     .constraintSize({ maxWidth: 320, maxHeight: '70%' })
-    .position({ x: 12, y: 64 })
+    .position({ x: this.safeLeft + CONTROL_MARGIN, y: this.safeTop + NAVIGATION_BAR_HEIGHT })
     .padding(4)
     .backgroundColor('#F1F6F5')
     .borderRadius(20)
@@ -453,7 +532,7 @@ struct Index {
         Row() {
           this.menuButton()
         }
-        .position({ x: 12, y: 12 })
+        .position({ x: this.safeLeft + CONTROL_MARGIN, y: this.safeTop + CONTROL_MARGIN })
       }
     }
     .width('100%')
