@@ -11,3 +11,14 @@ local.properties
 *.p12
 *.jks
 *.keystore
+node_modules/
+.cxx/
+.cache/
+*.hap
+*.app
+build-profile.local.json5
+agconnect-services.local.json
+agconnect-services.json
+*.pfx
+*.p8
+*.csr

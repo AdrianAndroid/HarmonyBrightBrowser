@@ -1,0 +1,45 @@
+{
+  // Public build-profile template. Signing configs and encrypted passwords
+  // belong in an ignored local signing configuration or a separate build checkout.
+  "app": {
+    "signingConfigs": [],
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "compatibleSdkVersion": "26.0.0",
+        "targetSdkVersion": "26.0.0",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    { "name": "design", "srcPath": "./design", "targets": [{ "name": "default", "applyToProducts": ["default"] }] },
+    { "name": "membership", "srcPath": "./membership", "targets": [{ "name": "default", "applyToProducts": ["default"] }] },
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

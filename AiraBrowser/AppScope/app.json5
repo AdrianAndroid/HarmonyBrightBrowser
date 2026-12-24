@@ -1,0 +1,16 @@
+{
+  "app": {
+    "bundleName": "com.example.harmonybrightbrowser",
+    "vendor": "AdrianAndroid",
+    "versionCode": 1000616,
+    "versionName": "2.0.0",
+    "icon": "$media:bright_browser_icon",
+    "label": "$string:app_name",
+    "configuration": "$profile:configuration",
+    "cloudStructuredDataSyncEnabled": false,
+    "multiAppMode": {
+      "multiAppModeType": "appClone",
+      "maxCount": 5
+    }
+  }
+}
